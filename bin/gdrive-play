@@ -17,7 +17,7 @@ import urllib.request
 CHUNK = 1024 * 1024  # 1 MiB
 TAIL_CHUNKS = 4      # 4 MiB tail-first for MKV Cues / MP4 moov
 HEAD_WAIT = 8        # Announce ready URL once tail + 8 MiB head are cached
-DEFAULT_DIR = os.path.expanduser(os.environ.get("GDRIVE_PLAY_DIR", "~/Downloads"))
+DEFAULT_DIR = os.path.expanduser(os.environ.get("GDRIVE_PLAY_DIR", "~/Downloads/gdrive-play"))
 DIRECT_TEMPLATE = "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 
 DRIVE_ID_PATTERNS = [

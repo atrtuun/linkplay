@@ -33,7 +33,7 @@ Copy a Google Drive share link (shared as **Anyone with the link**) and run:
 gdrive-play "https://drive.google.com/file/d/11UpPD1sOotnz7sy35UfQe-HGhqH7Nhla/view?usp=drive_link"
 ```
 
-By default, files are cached into `~/Downloads`. To save into a custom directory:
+By default, files are cached into `~/Downloads/gdrive-play` (created automatically if it does not exist). To save into a custom directory:
 
 ```bash
 gdrive-play "https://drive.google.com/file/d/11UpPD1sOotnz7sy35UfQe-HGhqH7Nhla/view?usp=drive_link" /path/to/folder
@@ -52,7 +52,7 @@ Open that URL in VLC whenever you are ready to watch while `gdrive-play` finishe
 
 | Environment Variable | Default | Description |
 | --- | --- | --- |
-| `GDRIVE_PLAY_DIR` | `~/Downloads` | Default directory for cached files |
+| `GDRIVE_PLAY_DIR` | `~/Downloads/gdrive-play` | Default directory for cached files |
 | `GDRIVE_PLAY_NO_INHIBIT` | unset | Set to `1` to disable automatic `systemd-inhibit` |
 
 ## License

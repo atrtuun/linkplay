@@ -104,13 +104,21 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "url",
-        help="Google Drive share link, direct download URL, file ID, or a local .chunks file to resume",
+        nargs="?",
+        default=None,
+        help="Google Drive share link, file ID, local .chunks file, or omit to resume an unfinished download",
     )
     parser.add_argument(
         "output_dir",
         nargs="?",
         default=None,
         help=f"Directory for cached files (default: {DEFAULT_DIR})",
+    )
+    parser.add_argument(
+        "-r",
+        "--resume",
+        action="store_true",
+        help="Resume an unfinished download from the cache folder (default when no URL is given)",
     )
     parser.add_argument(
         "-j",
@@ -141,7 +149,7 @@ def parse_args(argv=None):
     return args
 
 
-def maybe_inhibit_sleep(no_inhibit=False):
+def maybe_inhibit_sleep(no_inhibit=False, resume_target=None):
     """Prevent idle system sleep while caching (Linux: systemd-inhibit, macOS: caffeinate, Windows: kernel32)."""
     if no_inhibit:
         return
@@ -165,6 +173,8 @@ def maybe_inhibit_sleep(no_inhibit=False):
 
     env = os.environ.copy()
     env["GDRIVE_PLAY_INHIBITED"] = "1"
+    if resume_target is not None:
+        env["GDRIVE_PLAY_RESUME_TARGET"] = resume_target
     script_args = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
 
     if IS_MACOS:
@@ -465,6 +475,83 @@ def resolve_input(raw_input, output_dir=None):
         else os.path.abspath(DEFAULT_DIR)
     )
     return url, resolved_dir
+
+
+def find_unfinished_downloads(search_dir):
+    """Return [(meta_path, video_name, pct_or_None)] for resumable .chunks files, newest first."""
+    if not os.path.isdir(search_dir):
+        return []
+    entries = []
+    try:
+        names = os.listdir(search_dir)
+    except OSError:
+        return []
+    for entry in names:
+        if not entry.endswith(".chunks"):
+            continue
+        meta_path = os.path.abspath(os.path.join(search_dir, entry))
+        if not os.path.isfile(meta_path):
+            continue
+        try:
+            saved_url, done = load_meta(meta_path)
+            mtime = os.path.getmtime(meta_path)
+        except (OSError, ValueError):
+            continue
+        if not saved_url:
+            continue
+        video_path = meta_path[: -len(".chunks")]
+        video_name = os.path.basename(video_path)
+        pct = None
+        try:
+            total = os.path.getsize(video_path)
+            if total > 0:
+                n_chunks = (total + CHUNK - 1) // CHUNK
+                pct = min(100.0, len(done) * 100.0 / n_chunks)
+        except OSError:
+            pass
+        entries.append((mtime, meta_path, video_name, pct))
+    entries.sort(key=lambda item: item[0], reverse=True)
+    return [(meta_path, video_name, pct) for _, meta_path, video_name, pct in entries]
+
+
+def pick_unfinished_download(search_dir):
+    """Select a resumable .chunks file from search_dir (auto-picks if 1, prompts if multiple)."""
+    items = find_unfinished_downloads(search_dir)
+    if not items:
+        return None
+
+    def _fmt(name, pct):
+        return f"{name} ({pct:.1f}% cached)" if pct is not None else name
+
+    if len(items) == 1:
+        meta_path, name, pct = items[0]
+        print(f"Resuming: {_fmt(name, pct)}", flush=True)
+        return meta_path
+
+    print(f"Unfinished downloads in {search_dir}:")
+    for idx, (_, name, pct) in enumerate(items, 1):
+        print(f"  {idx}. {_fmt(name, pct)}")
+
+    if not sys.stdin.isatty():
+        meta_path, name, pct = items[0]
+        print(f"Resuming most recent: {_fmt(name, pct)}", flush=True)
+        return meta_path
+
+    while True:
+        try:
+            choice = input(f"Select a video to resume [1-{len(items)}, default 1, or q to cancel]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return ""
+        if choice in ("q", "quit"):
+            return ""
+        if choice == "":
+            return items[0][0]
+        if choice.isdigit():
+            idx = int(choice)
+            if 1 <= idx <= len(items):
+                return items[idx - 1][0]
+        print(f"Please enter a number between 1 and {len(items)}, or 'q' to cancel.")
 
 
 def _enable_sparse_file(fd):
@@ -787,12 +874,40 @@ def main():
 
     args = parse_args()
 
+    resume_target = os.environ.pop("GDRIVE_PLAY_RESUME_TARGET", None)
+    raw_input = resume_target or args.url
+    picked_meta = None
+
+    if resume_target is None:
+        search_dir = None
+        if raw_input is None:
+            search_dir = (
+                os.path.abspath(os.path.expanduser(args.output_dir))
+                if args.output_dir
+                else os.path.abspath(DEFAULT_DIR)
+            )
+        elif os.path.isdir(os.path.expanduser(raw_input.strip())):
+            search_dir = os.path.abspath(os.path.expanduser(raw_input.strip()))
+
+        if search_dir is not None:
+            picked_meta = pick_unfinished_download(search_dir)
+            if picked_meta == "":
+                return
+            if picked_meta is None:
+                if args.resume or raw_input is not None:
+                    sys.exit(f"No unfinished downloads found in {search_dir}.")
+                sys.exit(
+                    f"No unfinished downloads found in {search_dir}.\n"
+                    'Usage: gdrive-play "<GOOGLE_DRIVE_SHARE_LINK>"'
+                )
+            raw_input = picked_meta
+
     try:
-        url, out_dir = resolve_input(args.url, args.output_dir)
+        url, out_dir = resolve_input(raw_input, args.output_dir)
     except ValueError as err:
         sys.exit(f"Error: {err}")
 
-    maybe_inhibit_sleep(no_inhibit=args.no_inhibit)
+    maybe_inhibit_sleep(no_inhibit=args.no_inhibit, resume_target=picked_meta)
 
     os.makedirs(out_dir, exist_ok=True)
     player_cmd = resolve_player(args.player, args.no_play)
@@ -908,9 +1023,9 @@ def main():
             cache.cleanup_meta(remove_meta=False)
         with PRINT_LOCK:
             if IS_MACOS:
-                print("\nStopped. Run the same command again (or pass the .chunks file path) to resume.")
+                print("\nStopped. Run 'gdrive-play' (or 'gdrive-play --resume') anytime to resume.")
             else:
-                print("\nStopped. Run the same command again (or double-click the .chunks file) to resume.")
+                print("\nStopped. Run 'gdrive-play' (or double-click the .chunks file) anytime to resume.")
     finally:
         cache.stop()
         server.shutdown()

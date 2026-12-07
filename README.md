@@ -91,12 +91,13 @@ What happens next:
 
 Press `Ctrl+C` (or simply close the terminal window) at any time to pause downloading. While a video is still incomplete, you will see a small `<video>.chunks` file right next to it (for example `movie.mkv.chunks`).
 
-To pick up where you left off later, you can either:
+To pick up where you left off later — **no need to remember or re-copy the Google Drive link** — you can:
 
-- **Double-click the `.chunks` file** in your file manager (Linux and Windows, when installed with `./install.sh` or `install.ps1`) — no need to find the Google Drive link again! It opens a terminal, resumes downloading in the background, and launches your video player automatically.
-- **Or run the command in your terminal** (all OSes, including macOS) with the same Google Drive link or the path to the `.chunks` file, for example `gdrive-play ~/Downloads/gdrive-play/movie.mkv.chunks`.
+- **Just run `gdrive-play` in your terminal** (all OSes: Linux, macOS, Windows): running `gdrive-play` (or `gdrive-play --resume`) automatically finds your unfinished downloads in `~/Downloads/gdrive-play`. If there is one unfinished video, it resumes right away; if there are several, it shows a numbered list so you can pick one with a single keypress. *(Saved in a custom folder? Run `gdrive-play --resume ~/Videos`.)*
+- **Double-click the `.chunks` file** in your file manager (Linux and Windows, when installed with `./install.sh` or `install.ps1`): opens a terminal, resumes downloading in the background, and launches your video player automatically.
+- **Drag and drop into your terminal** (handy on macOS too): type `gdrive-play ` (with a trailing space), drag the `.chunks` file — or even the unfinished video file itself — into the terminal window, and press Enter.
 
-Once the download reaches 100%, the `.chunks` file disappears automatically and you can double-click the video file itself like any normal video. *(Note: clicking an unfinished video file directly only plays what is already on your computer and will not resume downloading — resume via its `.chunks` file instead.)*
+Once the download reaches 100%, the `.chunks` file disappears automatically and you can double-click the video file itself like any normal video. *(Note: clicking an unfinished video file directly only plays what is already on your computer and will not resume downloading — resume with `gdrive-play` or its `.chunks` file instead.)*
 
 ## For Advanced Users
 
@@ -126,6 +127,7 @@ gdrive-play --no-play "https://drive.google.com/file/d/YOUR_FILE_ID/view"
 
 | Flag | Description |
 | --- | --- |
+| `-r`, `--resume` | Resume an unfinished download from the cache folder (also the default when running `gdrive-play` with no arguments) |
 | `-j`, `--workers N` | Number of parallel download connections (default: `4`) |
 | `-p`, `--player CMD` | Video player to auto-launch (e.g. `vlc`, `mpv`, or `none`) |
 | `--no-play` | Don't launch a player; just print the local stream URL |
@@ -148,7 +150,7 @@ Want to change the defaults permanently so you don't have to type flags every ti
 - **"Access denied: this Google Drive file is private"** — Make sure the file's sharing setting in Google Drive is set to **Anyone with the link**.
 - **"Google Drive download quota exceeded"** — Too many people have downloaded this file recently. Try again later, or copy the file to your own Google Drive and share the copy.
 - **Video player didn't open automatically** — Make sure `vlc` or `mpv` is installed (or pass `--player "<path-to-player>"` if installed in a custom folder), or copy the printed `http://127.0.0.1:...` URL and open it manually (in VLC: `Ctrl+N` on Linux/Windows, `Cmd+N` on macOS).
-- **Stalled chunks** — Interrupted downloads are retried automatically every 3 seconds. If your connection drops completely, stop with `Ctrl+C` and re-run the command (or double-click the `.chunks` file on Linux/Windows) to resume.
+- **Stalled chunks** — Interrupted downloads are retried automatically every 3 seconds. If your connection drops completely, stop with `Ctrl+C` and run `gdrive-play` (or double-click the `.chunks` file on Linux/Windows) to resume.
 
 ## How It Works (Under the Hood)
 

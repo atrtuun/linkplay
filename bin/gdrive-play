@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socketserver
 import subprocess
 import sys
@@ -74,7 +75,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "url",
-        help="Google Drive share link, direct download URL, or file ID",
+        help="Google Drive share link, direct download URL, file ID, or a local .chunks file to resume",
     )
     parser.add_argument(
         "output_dir",
@@ -312,6 +313,58 @@ def format_eta(remaining_bytes, bps):
     return f"{mins:02d}:{secs:02d}"
 
 
+def load_meta(meta_path):
+    """Load saved metadata from a .chunks file.
+
+    Returns (url_or_None, set_of_done_chunk_indices).
+    Supports both the current JSON object format {"url": ..., "done": [...]}
+    and the legacy JSON list format [...].
+    """
+    with open(meta_path) as f:
+        data = json.load(f)
+    if isinstance(data, dict):
+        return data.get("url"), set(data.get("done", ()))
+    if isinstance(data, list):
+        return None, set(data)
+    raise ValueError(f"Unrecognized metadata format in {meta_path}")
+
+
+def resolve_input(raw_input, output_dir=None):
+    """Resolve CLI input (URL, file ID, or local .chunks/partial file) into (url, out_dir)."""
+    candidate = os.path.expanduser(raw_input.strip())
+    meta_path = None
+    if candidate.endswith(".chunks") and os.path.isfile(candidate):
+        meta_path = os.path.abspath(candidate)
+    elif os.path.isfile(candidate) and os.path.isfile(candidate + ".chunks"):
+        meta_path = os.path.abspath(candidate + ".chunks")
+
+    if meta_path is not None:
+        try:
+            saved_url, _ = load_meta(meta_path)
+        except (OSError, ValueError) as err:
+            raise ValueError(f"Could not read resume metadata from {meta_path}: {err}") from None
+        if not saved_url:
+            raise ValueError(
+                f"{os.path.basename(meta_path)} does not contain a saved Google Drive link "
+                "(it was created by an older version). Run gdrive-play with the Google Drive link once to update it."
+            )
+        url = normalize_gdrive_url(saved_url)
+        resolved_dir = (
+            os.path.abspath(os.path.expanduser(output_dir))
+            if output_dir
+            else os.path.dirname(meta_path)
+        )
+        return url, resolved_dir
+
+    url = normalize_gdrive_url(raw_input)
+    resolved_dir = (
+        os.path.abspath(os.path.expanduser(output_dir))
+        if output_dir
+        else os.path.abspath(DEFAULT_DIR)
+    )
+    return url, resolved_dir
+
+
 class RangeCache:
     def __init__(self, url, path, total):
         self.url = url
@@ -336,13 +389,12 @@ class RangeCache:
             self.fd = os.open(path, os.O_RDWR, 0o644)
         else:
             if os.path.exists(self.meta):
-                with open(self.meta) as f:
-                    self.done = set(json.load(f))
+                saved_url, self.done = load_meta(self.meta)
             else:
-                self.done = set()
+                saved_url, self.done = None, set()
             self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
             os.ftruncate(self.fd, total)
-            if not os.path.exists(self.meta):
+            if not os.path.exists(self.meta) or saved_url != self.url:
                 self.save_meta()
 
         self.cached_bytes = sum(self.chunk_size(i) for i in self.done)
@@ -388,9 +440,24 @@ class RangeCache:
 
     def save_meta(self):
         tmp = self.meta + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(sorted(self.done), f)
-        os.replace(tmp, self.meta)
+        try:
+            with open(tmp, "w") as f:
+                json.dump({"url": self.url, "done": sorted(self.done)}, f)
+            os.replace(tmp, self.meta)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+
+    def cleanup_meta(self, remove_meta=True):
+        targets = (self.meta, self.meta + ".tmp") if remove_meta else (self.meta + ".tmp",)
+        for path in targets:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
 
     def _fetch_and_store(self, idx):
         start = idx * CHUNK
@@ -545,17 +612,23 @@ def make_handler(cache, content_type):
     return Handler
 
 
+def _handle_terminate(signum, frame):
+    raise KeyboardInterrupt
+
+
 def main():
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _handle_terminate)
+
     args = parse_args()
 
     try:
-        url = normalize_gdrive_url(args.url)
+        url, out_dir = resolve_input(args.url, args.output_dir)
     except ValueError as err:
         sys.exit(f"Error: {err}")
 
     maybe_inhibit_sleep(no_inhibit=args.no_inhibit)
 
-    out_dir = os.path.abspath(os.path.expanduser(args.output_dir)) if args.output_dir else os.path.abspath(DEFAULT_DIR)
     os.makedirs(out_dir, exist_ok=True)
     player_cmd = resolve_player(args.player, args.no_play)
 
@@ -572,6 +645,7 @@ def main():
 
     cache = RangeCache(url, out_path, total)
     if cache.is_complete():
+        cache.cleanup_meta(remove_meta=True)
         print(f"Already 100% cached at: {out_path}")
         cache.close()
         if player_cmd:
@@ -642,8 +716,7 @@ def main():
         for w in workers:
             w.join(timeout=2)
 
-        if os.path.exists(cache.meta):
-            os.remove(cache.meta)
+        cache.cleanup_meta(remove_meta=True)
         with PRINT_LOCK:
             print(f"\n100% cached at: {out_path}", flush=True)
 
@@ -666,8 +739,9 @@ def main():
         with cache.cond:
             if len(cache.done) < cache.n:
                 cache.save_meta()
+            cache.cleanup_meta(remove_meta=False)
         with PRINT_LOCK:
-            print("\nStopped. Run the same command again to resume.")
+            print("\nStopped. Run the same command again (or double-click the .chunks file) to resume.")
     finally:
         cache.stop()
         server.shutdown()

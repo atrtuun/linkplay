@@ -1,9 +1,22 @@
 #!/usr/bin/env bash
-# Remove gdrive-play from ~/.local/bin.
+# Remove gdrive-play and its .chunks desktop handler.
 
 set -euo pipefail
 
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
-rm -f "$BIN_DIR/gdrive-play"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+MIME_DIR="$DATA_DIR/mime"
+APP_DIR="$DATA_DIR/applications"
 
-printf 'Removed %s/gdrive-play\n' "$BIN_DIR"
+rm -f "$BIN_DIR/gdrive-play"
+rm -f "$APP_DIR/gdrive-play.desktop"
+rm -f "$MIME_DIR/packages/gdrive-play.xml"
+
+if [ -d "$MIME_DIR" ] && command -v update-mime-database >/dev/null 2>&1; then
+  update-mime-database "$MIME_DIR" >/dev/null 2>&1 || true
+fi
+if [ -d "$APP_DIR" ] && command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+fi
+
+printf 'Removed %s/gdrive-play and .chunks handler\n' "$BIN_DIR"

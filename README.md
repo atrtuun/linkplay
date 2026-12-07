@@ -8,15 +8,17 @@ Paste a public Google Drive link, wait a few seconds for the initial buffer (~12
 
 Please note what this tool needs and what it cannot do:
 
-- **A Linux computer with Python 3 installed:** Python 3 is already commonly included in most Linux distros, and this tool only uses its built-in standard library (no `pip install` needed).
-- **A desktop video player:** Works best with `vlc` or `mpv` installed (you can install VLC from your Linux software center if you don't have it yet).
+- **Linux, macOS, or Windows with Python 3 installed:** Only uses Python's built-in standard library (no `pip install` needed).
+- **A desktop video player:** Works best with `vlc` or `mpv` installed (auto-detected from `PATH` as well as standard macOS `/Applications` and Windows `Program Files` locations).
 - **Public links only:** The file must be shared as **Anyone with the link**. Private or login-required Google Drive files will not work.
 - **Saves the full video to disk:** Videos are downloaded and kept in `~/Downloads/gdrive-play` by default, so make sure you have enough free disk space for the whole file.
 - **Google Drive limits still apply:** If Google Drive blocks a file due to its daily download quota, `gdrive-play` cannot bypass it.
 
 ## Install
 
-Open your terminal, paste the lines below, and press Enter. This downloads the repository to your computer, goes inside your local `gdrive-play` folder, and runs the install script from there:
+### Linux & macOS
+
+Open your terminal, paste the lines below, and press Enter:
 
 ```bash
 git clone https://github.com/atrtuun/gdrive-play.git
@@ -27,34 +29,46 @@ cd gdrive-play
 What `./install.sh` does for you automatically:
 
 - Creates `~/.local/bin` if it does not exist yet and copies `gdrive-play` there.
-- Checks whether `~/.local/bin` is already in your `PATH`, and if not, adds it to your `~/.bashrc` (or `~/.zshrc`) for you.
-- Registers `.chunks` files so you can double-click an unfinished video's `.chunks` file to resume downloading and watching.
+- Checks whether `~/.local/bin` is already in your `PATH`, and if not, adds it to your shell profile (`~/.bashrc`, `~/.bash_profile`, or `~/.zshrc`).
+- **Linux only:** Registers `.chunks` files so you can double-click an unfinished video's `.chunks` file to resume downloading and watching.
 
 > **Important:** If the installer says it added `~/.local/bin` to your `PATH`, **close and open a new terminal** (or run the `source ...` command it prints) before running `gdrive-play`.
 
+### Windows (PowerShell)
+
+Open PowerShell, paste the lines below, and press Enter:
+
+```powershell
+git clone https://github.com/atrtuun/gdrive-play.git
+cd gdrive-play
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+What `install.ps1` does for you automatically:
+
+- Installs `gdrive-play` into `%LOCALAPPDATA%\gdrive-play` with a `gdrive-play.cmd` launcher (no admin privileges required).
+- Adds `%LOCALAPPDATA%\gdrive-play` to your user `PATH`.
+- Registers `.chunks` files for your user account so you can double-click an unfinished video's `.chunks` file to resume downloading and watching.
+
+> **Important:** After installation, **close and open a new PowerShell or Command Prompt window** so your terminal picks up the updated `PATH`.
+
 ### Run Without Installing (Optional)
 
-Prefer not to run `./install.sh`? After cloning the repository (`git clone ...` and `cd gdrive-play`), you can run the script directly from inside your cloned `gdrive-play` folder:
+Prefer not to run an installer? After cloning the repository (`git clone ...` and `cd gdrive-play`), you can run the script directly from inside your cloned `gdrive-play` folder:
 
 ```bash
+# Linux & macOS
 ./bin/gdrive-play "<GOOGLE_DRIVE_MOVIE_SHARE_LINK>"
+
+# Windows (PowerShell or Command Prompt)
+python .\bin\gdrive-play "<GOOGLE_DRIVE_MOVIE_SHARE_LINK>"
 ```
 
 ### Uninstall
 
-- **If you installed with `./install.sh`:** go into your cloned `gdrive-play` repository folder and run:
-
-  ```bash
-  ./uninstall.sh
-  ```
-
-  If you already deleted the cloned folder, run this instead:
-
-  ```bash
-  rm -f ~/.local/bin/gdrive-play ~/.local/share/applications/gdrive-play.desktop ~/.local/share/mime/packages/gdrive-play.xml
-  ```
-
-- **If you never ran `./install.sh`:** nothing was installed to your system — just delete the cloned `gdrive-play` folder.
+- **Linux & macOS (installed with `./install.sh`):** run `./uninstall.sh` inside your cloned folder (or delete `~/.local/bin/gdrive-play`, `~/.local/share/applications/gdrive-play.desktop`, and `~/.local/share/mime/packages/gdrive-play.xml` manually).
+- **Windows (installed with `install.ps1`):** run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1` inside your cloned folder.
+- **If you never ran an installer:** nothing was installed to your system — just delete the cloned `gdrive-play` folder.
 
 ## Quick Start (After Installation)
 
@@ -79,10 +93,10 @@ Press `Ctrl+C` (or simply close the terminal window) at any time to pause downlo
 
 To pick up where you left off later, you can either:
 
-- **Double-click the `.chunks` file** in your file manager (if you installed with `./install.sh`) — no need to find the Google Drive link again! It opens a terminal, resumes downloading in the background, and launches your video player automatically.
-- **Or run the command in your terminal** with the same Google Drive link (or the path to the `.chunks` file, for example `gdrive-play ~/Downloads/gdrive-play/movie.mkv.chunks`).
+- **Double-click the `.chunks` file** in your file manager (Linux and Windows, when installed with `./install.sh` or `install.ps1`) — no need to find the Google Drive link again! It opens a terminal, resumes downloading in the background, and launches your video player automatically.
+- **Or run the command in your terminal** (all OSes, including macOS) with the same Google Drive link or the path to the `.chunks` file, for example `gdrive-play ~/Downloads/gdrive-play/movie.mkv.chunks`.
 
-Once the download reaches 100%, the `.chunks` file disappears automatically and you can double-click the video file itself like any normal video. *(Note: clicking an unfinished video file directly only plays what is already on your computer and will not resume downloading — double-click its `.chunks` file instead.)*
+Once the download reaches 100%, the `.chunks` file disappears automatically and you can double-click the video file itself like any normal video. *(Note: clicking an unfinished video file directly only plays what is already on your computer and will not resume downloading — resume via its `.chunks` file instead.)*
 
 ## For Advanced Users
 
@@ -115,11 +129,11 @@ gdrive-play --no-play "https://drive.google.com/file/d/YOUR_FILE_ID/view"
 | `-j`, `--workers N` | Number of parallel download connections (default: `4`) |
 | `-p`, `--player CMD` | Video player to auto-launch (e.g. `vlc`, `mpv`, or `none`) |
 | `--no-play` | Don't launch a player; just print the local stream URL |
-| `--no-inhibit` | Allow your computer to sleep while downloading (disables `systemd-inhibit`) |
+| `--no-inhibit` | Allow your computer to sleep while downloading (disables automatic sleep prevention) |
 
 #### Environment Variables
 
-Want to change the defaults permanently so you don't have to type flags every time? Add any of these to your `~/.bashrc` (or `~/.zshrc`) — for example `export GDRIVE_PLAY_DIR="$HOME/Videos"` — and open a new terminal:
+Want to change the defaults permanently so you don't have to type flags every time? Set any of these in your shell profile (`~/.bashrc` / `~/.zshrc` on Linux & macOS, e.g. `export GDRIVE_PLAY_DIR="$HOME/Videos"`) or Windows Environment Variables, then open a new terminal:
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -130,11 +144,11 @@ Want to change the defaults permanently so you don't have to type flags every ti
 
 ## Troubleshooting
 
-- **`gdrive-play: command not found`** — If you just installed `gdrive-play`, open a new terminal window (or run `source ~/.bashrc` / `source ~/.zshrc`) so your terminal picks up the updated `PATH`. If you use a different shell, add `export PATH="$HOME/.local/bin:$PATH"` to its config file.
+- **`gdrive-play: command not found` / not recognized** — If you just installed `gdrive-play`, close and open a new terminal window (on Linux/macOS you can also run `source ~/.bashrc` or `source ~/.zshrc`) so your terminal picks up the updated `PATH`.
 - **"Access denied: this Google Drive file is private"** — Make sure the file's sharing setting in Google Drive is set to **Anyone with the link**.
 - **"Google Drive download quota exceeded"** — Too many people have downloaded this file recently. Try again later, or copy the file to your own Google Drive and share the copy.
-- **Video player didn't open automatically** — Make sure `vlc` or `mpv` is installed, or copy the printed `http://127.0.0.1:...` URL and open it manually (in VLC: `Ctrl+N`).
-- **Stalled chunks** — Interrupted downloads are retried automatically every 3 seconds. If your connection drops completely, stop with `Ctrl+C` and re-run the command (or double-click the `.chunks` file) to resume.
+- **Video player didn't open automatically** — Make sure `vlc` or `mpv` is installed (or pass `--player "<path-to-player>"` if installed in a custom folder), or copy the printed `http://127.0.0.1:...` URL and open it manually (in VLC: `Ctrl+N` on Linux/Windows, `Cmd+N` on macOS).
+- **Stalled chunks** — Interrupted downloads are retried automatically every 3 seconds. If your connection drops completely, stop with `Ctrl+C` and re-run the command (or double-click the `.chunks` file on Linux/Windows) to resume.
 
 ## How It Works (Under the Hood)
 
@@ -142,8 +156,8 @@ For those curious about why seeking works before the download finishes:
 
 - **Tail-first + head buffer:** Downloads 1 MiB chunks in parallel (4 workers by default), starting with the last 4 MiB (where MKV `Cues` and MP4 `moov` metadata often live) and the first 8 MiB.
 - **Local HTTP Range server:** Serves the partially downloaded file from `http://127.0.0.1:<port>/...` so your player sees the full duration and can jump ahead on demand; background workers shift to fetch chunks ahead of your playback position.
-- **Resumable cache:** Tracks the source URL and finished chunks in a temporary `<video>.chunks` file next to the video (allowing double-click resume via a `.chunks`-only desktop handler) and deletes it once the download reaches 100%.
-- **Sleep prevention:** Automatically runs under `systemd-inhibit` when available so your laptop doesn't suspend mid-download.
+- **Resumable cache:** Tracks the source URL and finished chunks in a temporary `<video>.chunks` file next to the video (allowing double-click resume on Linux and Windows) and deletes it once the download reaches 100%.
+- **Sleep prevention:** Prevents idle sleep while downloading using `systemd-inhibit` on Linux, `caffeinate` on macOS, and `SetThreadExecutionState` on Windows.
 
 ## License
 

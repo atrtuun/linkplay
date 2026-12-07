@@ -2,6 +2,7 @@
 """Play-while-caching Google Drive videos without rclone or OAuth."""
 
 import argparse
+import atexit
 import collections
 import http.server
 import json
@@ -20,6 +21,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+OPEN_BINARY = getattr(os, "O_BINARY", 0)
+
 CHUNK = 1024 * 1024  # 1 MiB
 TAIL_CHUNKS = 4      # 4 MiB tail-first for MKV Cues / MP4 moov
 HEAD_WAIT = 8        # Announce ready URL once tail + 8 MiB head are cached
@@ -28,7 +33,31 @@ SPEED_WINDOW_SEC = 15.0
 DEFAULT_DIR = os.path.expanduser(os.environ.get("GDRIVE_PLAY_DIR", "~/Downloads/gdrive-play"))
 DIRECT_TEMPLATE = "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 DEFAULT_PLAYERS = ("vlc", "mpv")
-CLEAR_EOL = "\033[K" if sys.stdout.isatty() else ""
+
+
+def _enable_ansi_stdout():
+    """Return True if stdout supports ANSI escape codes like \\033[K."""
+    if not sys.stdout.isatty():
+        return False
+    if not IS_WINDOWS:
+        return True
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return False
+        enable_vt = 0x0004  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        if mode.value & enable_vt:
+            return True
+        return bool(kernel32.SetConsoleMode(handle, mode.value | enable_vt))
+    except Exception:
+        return False
+
+
+CLEAR_EOL = "\033[K" if _enable_ansi_stdout() else ""
 
 PRINT_LOCK = threading.Lock()
 
@@ -104,7 +133,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--no-inhibit",
         action="store_true",
-        help="Disable automatic systemd-inhibit sleep prevention",
+        help="Disable automatic sleep prevention while downloading",
     )
     args = parser.parse_args(argv)
     if args.workers < 1:
@@ -113,19 +142,44 @@ def parse_args(argv=None):
 
 
 def maybe_inhibit_sleep(no_inhibit=False):
-    """Re-exec under systemd-inhibit so the machine stays awake while caching."""
+    """Prevent idle system sleep while caching (Linux: systemd-inhibit, macOS: caffeinate, Windows: kernel32)."""
     if no_inhibit:
         return
     if os.environ.get("GDRIVE_PLAY_INHIBITED") == "1":
         return
     if os.environ.get("GDRIVE_PLAY_NO_INHIBIT") == "1":
         return
-    inhibit_bin = shutil.which("systemd-inhibit")
-    if not inhibit_bin:
+
+    if IS_WINDOWS:
+        try:
+            import ctypes
+
+            es_continuous = 0x80000000
+            es_system_required = 0x00000001
+            kernel32 = ctypes.windll.kernel32
+            if kernel32.SetThreadExecutionState(es_continuous | es_system_required):
+                atexit.register(kernel32.SetThreadExecutionState, es_continuous)
+        except Exception:
+            pass
         return
 
     env = os.environ.copy()
     env["GDRIVE_PLAY_INHIBITED"] = "1"
+    script_args = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
+
+    if IS_MACOS:
+        caffeinate_bin = shutil.which("caffeinate")
+        if not caffeinate_bin:
+            return
+        try:
+            os.execvpe(caffeinate_bin, [caffeinate_bin, "-i", *script_args], env)
+        except OSError:
+            return
+        return
+
+    inhibit_bin = shutil.which("systemd-inhibit")
+    if not inhibit_bin:
+        return
     try:
         os.execvpe(
             inhibit_bin,
@@ -133,15 +187,38 @@ def maybe_inhibit_sleep(no_inhibit=False):
                 inhibit_bin,
                 "--what=idle:sleep",
                 "--why=Streaming and caching Google Drive video",
-                sys.executable,
-                os.path.abspath(__file__),
-                *sys.argv[1:],
+                *script_args,
             ],
             env,
         )
     except OSError:
         # Fall back cleanly if systemd-inhibit cannot be executed in this environment.
         return
+
+
+def _default_player_candidates():
+    """Return ordered list of candidate video player executables for the current OS."""
+    if IS_MACOS:
+        return [
+            "vlc",
+            "/Applications/VLC.app/Contents/MacOS/VLC",
+            os.path.expanduser("~/Applications/VLC.app/Contents/MacOS/VLC"),
+            "mpv",
+            "/Applications/mpv.app/Contents/MacOS/mpv",
+            os.path.expanduser("~/Applications/mpv.app/Contents/MacOS/mpv"),
+        ]
+    if IS_WINDOWS:
+        candidates = ["vlc"]
+        for env_var in ("ProgramFiles", "ProgramFiles(x86)"):
+            base = os.environ.get(env_var)
+            if base:
+                candidates.append(os.path.join(base, "VideoLAN", "VLC", "vlc.exe"))
+        candidates.append("mpv")
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            candidates.append(os.path.join(local_app, "Programs", "mpv", "mpv.exe"))
+        return candidates
+    return list(DEFAULT_PLAYERS)
 
 
 def resolve_player(player_arg, no_play):
@@ -155,30 +232,47 @@ def resolve_player(player_arg, no_play):
         if raw.lower() in ("none", "off", "0", "false"):
             return None
         if raw:
-            cmd = shlex.split(raw)
-            if cmd and shutil.which(cmd[0]):
+            cmd = shlex.split(raw, posix=not IS_WINDOWS)
+            if IS_WINDOWS:
+                cmd = [
+                    tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'") else tok
+                    for tok in cmd
+                ]
+            if cmd and (shutil.which(cmd[0]) or os.path.isfile(cmd[0])):
                 return cmd
-            print(f"Warning: player '{cmd[0]}' not found in PATH; printing URL instead.")
+            if cmd:
+                print(f"Warning: player '{cmd[0]}' not found in PATH; printing URL instead.")
             return None
 
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        return None
+    if not IS_WINDOWS and not IS_MACOS:
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return None
 
-    for candidate in DEFAULT_PLAYERS:
-        if shutil.which(candidate):
+    for candidate in _default_player_candidates():
+        if os.path.isabs(candidate):
+            if os.path.isfile(candidate):
+                return [candidate]
+        elif shutil.which(candidate):
             return [candidate]
     return None
 
 
 def launch_player(player_cmd, target, detach=False):
     """Start the video player cleanly without polluting terminal output."""
-    return subprocess.Popen(
-        [*player_cmd, target],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=detach,
-    )
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if IS_WINDOWS:
+        if detach:
+            kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+            )
+    else:
+        kwargs["start_new_session"] = detach
+    return subprocess.Popen([*player_cmd, target], **kwargs)
 
 
 def fetch_range(url, start, end, timeout=30):
@@ -213,6 +307,14 @@ def diagnose_gdrive_html(body_text, status_code=None):
             "'Anyone with the link' and has not hit its download quota."
         )
     return "Google Drive returned an HTML page instead of a media file (check link permissions or download quota)."
+
+
+def sanitize_filename(name):
+    """Ensure the probed filename is valid on the current OS."""
+    name = os.path.basename(name.replace("\\", "/"))
+    if IS_WINDOWS:
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(" .")
+    return name or "gdrive_video.mkv"
 
 
 def probe(url):
@@ -261,10 +363,10 @@ def probe(url):
     cd = hdrs.get("Content-Disposition", "")
     fn = re.search(r"filename\*=UTF-8''([^;]+)", cd)
     if fn:
-        name = os.path.basename(urllib.parse.unquote(fn.group(1)))
+        name = sanitize_filename(urllib.parse.unquote(fn.group(1)))
     else:
         fn = re.search(r'filename="?([^";]+)"?', cd)
-        name = os.path.basename(fn.group(1)) if fn else "gdrive_video.mkv"
+        name = sanitize_filename(fn.group(1)) if fn else "gdrive_video.mkv"
     return name, total
 
 
@@ -320,7 +422,7 @@ def load_meta(meta_path):
     Supports both the current JSON object format {"url": ..., "done": [...]}
     and the legacy JSON list format [...].
     """
-    with open(meta_path) as f:
+    with open(meta_path, encoding="utf-8") as f:
         data = json.load(f)
     if isinstance(data, dict):
         return data.get("url"), set(data.get("done", ()))
@@ -365,6 +467,66 @@ def resolve_input(raw_input, output_dir=None):
     return url, resolved_dir
 
 
+def _enable_sparse_file(fd):
+    """Mark a newly created file as sparse on Windows NTFS so tail-first writes don't zero-fill."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(fd)
+        fsctl_set_sparse = 0x000900C4
+        bytes_returned = ctypes.c_uint32(0)
+        ctypes.windll.kernel32.DeviceIoControl(
+            ctypes.c_void_p(handle),
+            fsctl_set_sparse,
+            None,
+            0,
+            None,
+            0,
+            ctypes.byref(bytes_returned),
+            None,
+        )
+    except Exception:
+        pass
+
+
+def _pread(fd, length, offset):
+    """Read up to length bytes at offset (caller must hold fd_lock)."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, length, offset)
+    os.lseek(fd, offset, os.SEEK_SET)
+    chunks = []
+    remaining = length
+    while remaining > 0:
+        part = os.read(fd, remaining)
+        if not part:
+            break
+        chunks.append(part)
+        remaining -= len(part)
+    return b"".join(chunks)
+
+
+def _pwrite(fd, data, offset):
+    """Write all of data at offset (caller must hold fd_lock)."""
+    view = memoryview(data)
+    written = 0
+    if hasattr(os, "pwrite"):
+        while written < len(view):
+            n = os.pwrite(fd, view[written:], offset + written)
+            if n <= 0:
+                raise OSError("Short pwrite")
+            written += n
+        return
+    os.lseek(fd, offset, os.SEEK_SET)
+    while written < len(view):
+        n = os.write(fd, view[written:])
+        if n <= 0:
+            raise OSError("Short write")
+        written += n
+
+
 class RangeCache:
     def __init__(self, url, path, total):
         self.url = url
@@ -386,13 +548,14 @@ class RangeCache:
 
         if os.path.exists(path) and not os.path.exists(self.meta) and os.path.getsize(path) == total:
             self.done = set(range(self.n))
-            self.fd = os.open(path, os.O_RDWR, 0o644)
+            self.fd = os.open(path, os.O_RDWR | OPEN_BINARY, 0o644)
         else:
             if os.path.exists(self.meta):
                 saved_url, self.done = load_meta(self.meta)
             else:
                 saved_url, self.done = None, set()
-            self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+            self.fd = os.open(path, os.O_RDWR | os.O_CREAT | OPEN_BINARY, 0o644)
+            _enable_sparse_file(self.fd)
             os.ftruncate(self.fd, total)
             if not os.path.exists(self.meta) or saved_url != self.url:
                 self.save_meta()
@@ -441,7 +604,7 @@ class RangeCache:
     def save_meta(self):
         tmp = self.meta + ".tmp"
         try:
-            with open(tmp, "w") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"url": self.url, "done": sorted(self.done)}, f)
             os.replace(tmp, self.meta)
         except BaseException:
@@ -470,7 +633,7 @@ class RangeCache:
             with self.fd_lock:
                 if self.fd is None:
                     return
-                os.pwrite(self.fd, data, start)
+                _pwrite(self.fd, data, start)
             with self.cond:
                 if idx not in self.done:
                     self.done.add(idx)
@@ -558,7 +721,7 @@ class RangeCache:
             with self.fd_lock:
                 if self.fd is None:
                     return
-                block = os.pread(self.fd, chunk_end - pos + 1, pos)
+                block = _pread(self.fd, chunk_end - pos + 1, pos)
             yield block
             pos = chunk_end + 1
 
@@ -617,8 +780,10 @@ def _handle_terminate(signum, frame):
 
 
 def main():
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _handle_terminate)
+    for sig_name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _handle_terminate)
 
     args = parse_args()
 
@@ -693,6 +858,7 @@ def main():
             if not announced and cache.is_ready():
                 announced = True
                 with PRINT_LOCK:
+                    shortcut = "Cmd+N" if IS_MACOS else "Ctrl+N"
                     if player_cmd:
                         try:
                             player_proc = launch_player(player_cmd, local_url, detach=True)
@@ -700,10 +866,10 @@ def main():
                             print(f"  Stream URL: {local_url}\n", flush=True)
                         except OSError as exc:
                             print(f"\n\nWarning: could not launch player ({exc}).")
-                            print("Ready to play! Open this URL in VLC (Ctrl+N) or run:")
+                            print(f"Ready to play! Open this URL in VLC ({shortcut}) or run:")
                             print(f'  vlc "{local_url}"\n', flush=True)
                     else:
-                        print("\n\nReady to play! Open this URL in VLC (Ctrl+N) or run:")
+                        print(f"\n\nReady to play! Open this URL in VLC ({shortcut}) or run:")
                         print(f'  vlc "{local_url}"\n', flush=True)
 
             if cache.is_complete():
@@ -741,7 +907,10 @@ def main():
                 cache.save_meta()
             cache.cleanup_meta(remove_meta=False)
         with PRINT_LOCK:
-            print("\nStopped. Run the same command again (or double-click the .chunks file) to resume.")
+            if IS_MACOS:
+                print("\nStopped. Run the same command again (or pass the .chunks file path) to resume.")
+            else:
+                print("\nStopped. Run the same command again (or double-click the .chunks file) to resume.")
     finally:
         cache.stop()
         server.shutdown()

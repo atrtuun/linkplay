@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Install gdrive-play into ~/.local/bin and register .chunks double-click resume.
+# Install gdrive-play into ~/.local/bin (and register .chunks double-click resume on Linux).
 
 set -euo pipefail
 
+OS="$(uname -s)"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -14,11 +15,12 @@ install -m 0755 "$REPO_DIR/bin/gdrive-play" "$BIN_DIR/gdrive-play"
 
 printf 'Installed gdrive-play to %s/gdrive-play\n' "$BIN_DIR"
 
-# Register .chunks file handler so double-clicking a .chunks file resumes playback
-# (only binds .chunks — does not touch video files or your default video player).
-mkdir -p "$MIME_DIR/packages" "$APP_DIR"
+if [ "$OS" = "Linux" ]; then
+  # Register .chunks file handler so double-clicking a .chunks file resumes playback
+  # (only binds .chunks — does not touch video files or your default video player).
+  mkdir -p "$MIME_DIR/packages" "$APP_DIR"
 
-cat > "$MIME_DIR/packages/gdrive-play.xml" <<'EOF'
+  cat > "$MIME_DIR/packages/gdrive-play.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-gdrive-play-chunks">
@@ -28,7 +30,7 @@ cat > "$MIME_DIR/packages/gdrive-play.xml" <<'EOF'
 </mime-info>
 EOF
 
-cat > "$APP_DIR/gdrive-play.desktop" <<EOF
+  cat > "$APP_DIR/gdrive-play.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=gdrive-play
@@ -40,17 +42,20 @@ Categories=AudioVideo;Video;
 MimeType=application/x-gdrive-play-chunks;
 EOF
 
-if command -v update-mime-database >/dev/null 2>&1; then
-  update-mime-database "$MIME_DIR" >/dev/null 2>&1 || true
-fi
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
-fi
-if command -v xdg-mime >/dev/null 2>&1; then
-  xdg-mime default gdrive-play.desktop application/x-gdrive-play-chunks >/dev/null 2>&1 || true
-fi
+  if command -v update-mime-database >/dev/null 2>&1; then
+    update-mime-database "$MIME_DIR" >/dev/null 2>&1 || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+  fi
+  if command -v xdg-mime >/dev/null 2>&1; then
+    xdg-mime default gdrive-play.desktop application/x-gdrive-play-chunks >/dev/null 2>&1 || true
+  fi
 
-printf 'Registered .chunks double-click handler.\n'
+  printf 'Registered .chunks double-click handler.\n'
+elif [ "$OS" = "Darwin" ]; then
+  printf 'Note: On macOS, resume unfinished downloads by running: gdrive-play /path/to/video.chunks\n'
+fi
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
@@ -64,7 +69,13 @@ case ":$PATH:" in
     PROFILE=""
     case "$(basename "${SHELL:-}")" in
       zsh)  PROFILE="$HOME/.zshrc" ;;
-      bash) PROFILE="$HOME/.bashrc" ;;
+      bash)
+        if [ "$OS" = "Darwin" ] && [ ! -f "$HOME/.bashrc" ]; then
+          PROFILE="$HOME/.bash_profile"
+        else
+          PROFILE="$HOME/.bashrc"
+        fi
+        ;;
     esac
 
     if [ -n "$PROFILE" ]; then

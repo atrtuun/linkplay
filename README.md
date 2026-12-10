@@ -152,6 +152,30 @@ Want to change the defaults permanently so you don't have to type flags every ti
 - **Video player didn't open automatically** — Make sure `vlc` or `mpv` is installed (or pass `--player "<path-to-player>"` if installed in a custom folder), or copy the printed `http://127.0.0.1:...` URL and open it manually (in VLC: `Ctrl+N` on Linux/Windows, `Cmd+N` on macOS).
 - **Stalled chunks** — Interrupted downloads are retried automatically every 3 seconds. If your connection drops completely, stop with `Ctrl+C` and run `gdrive-play` (or double-click the `.chunks` file on Linux/Windows) to resume.
 
+### VLC freezes or waits until 100% downloaded on Ubuntu 26.04 (`.mkv` files)
+
+If you are on **Ubuntu 26.04** (or another Linux distro using `libtag2` `2.2.x` / TagLib `2.2.1`) and VLC freezes or refuses to start playing an `.mkv` movie until the entire download finishes, you are hitting a bug in one of VLC's metadata plugins (`libtaglib_plugin.so`).
+
+**Why this happens:** When VLC opens an `.mkv` file, that buggy plugin scans through the entire movie from start to finish before playback begins — forcing `gdrive-play` to download the whole file from Google Drive instead of playing right away.
+
+**How to fix it (safe & reversible):** VLC already has its own built-in `.mkv` reader for video titles, duration, chapters, subtitles, audio tracks, and tags, so disabling `libtaglib_plugin.so` will not affect `.mkv` playback. Open a terminal and run these two commands (this stays disabled even after `apt upgrade`):
+
+```bash
+sudo dpkg-divert --local --rename --add /usr/lib/x86_64-linux-gnu/vlc/plugins/meta_engine/libtaglib_plugin.so
+sudo /usr/lib/x86_64-linux-gnu/vlc/vlc-cache-gen /usr/lib/x86_64-linux-gnu/vlc/plugins
+```
+
+Once you run those commands, partially downloaded `.mkv` files will start playing in VLC immediately.
+
+**To undo this later** (once Ubuntu releases a fixed `libtag2` update), run the same commands with `--remove`:
+
+```bash
+sudo dpkg-divert --local --rename --remove /usr/lib/x86_64-linux-gnu/vlc/plugins/meta_engine/libtaglib_plugin.so
+sudo /usr/lib/x86_64-linux-gnu/vlc/vlc-cache-gen /usr/lib/x86_64-linux-gnu/vlc/plugins
+```
+
+*(Quick alternative: if you prefer not to change VLC's system plugins, you can watch with `mpv` instead by running `gdrive-play --player mpv "<LINK>"`.)*
+
 ## How It Works (Under the Hood)
 
 For those curious about why seeking works before the download finishes:

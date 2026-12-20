@@ -6,7 +6,7 @@ Paste a public Google Drive link, a MegaUp or UsersDrive direct download link, o
 
 ## Why I Built This
 
-Every time I wanted to watch a movie from a Google Drive, MegaUp, or UsersDrive link, I ran into the same annoyance: either sit around waiting for a 2 GB file to finish downloading in my browser, or settle for a compressed web preview (when a preview even existed at all).
+Every time I wanted to watch a movie from a Google Drive, MegaUp, or UsersDrive link, there was no way to stream it directly — I just had to sit around waiting for a 2 GB file to finish downloading in my browser before I could even open it.
 
 I built `linkplay` so I could paste a link and start watching in VLC or mpv in seconds while the rest of the movie downloads quietly in the background. It started as a small Python script just for myself. As I used it, I kept adding features I needed — like seeking, pausing a download and resuming it later, and supporting links from other sites too.
 

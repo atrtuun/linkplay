@@ -34,7 +34,7 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=gdrive-play
-Comment=Resume and watch a partial Google Drive video download
+Comment=Resume and watch a partial video download
 Exec="$BIN_DIR/gdrive-play" %f
 Terminal=true
 NoDisplay=true

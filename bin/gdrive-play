@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play-while-caching Google Drive videos without rclone or OAuth."""
+"""Play-while-caching Google Drive, MegaUp, UsersDrive, and direct HTTP(S) videos."""
 
 import argparse
 import atexit
@@ -61,31 +61,88 @@ CLEAR_EOL = "\033[K" if _enable_ansi_stdout() else ""
 
 PRINT_LOCK = threading.Lock()
 
-DRIVE_ID_PATTERNS = [
+GDRIVE_HOSTS = {
+    "drive.google.com",
+    "docs.google.com",
+    "drive.usercontent.google.com",
+}
+
+DRIVE_URL_ID_PATTERNS = [
     re.compile(r"/file/d/([a-zA-Z0-9_-]{10,})"),
     re.compile(r"[?&]id=([a-zA-Z0-9_-]{10,})"),
-    re.compile(r"^([a-zA-Z0-9_-]{20,})$"),
 ]
+RAW_DRIVE_ID_PATTERN = re.compile(r"^([a-zA-Z0-9_-]{20,})$")
 
 
-def normalize_gdrive_url(raw_input):
-    """Accept a Google Drive share URL, direct URL, or raw file ID and return the direct download URL."""
+def is_gdrive_url(url):
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in GDRIVE_HOSTS or host.endswith(".googleusercontent.com")
+
+
+def is_megaup_page_url(url):
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host == "megaup.net" or host.endswith(".megaup.net")
+
+
+def is_megaup_direct_url(url):
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return "download_token=" in parts.query.lower() or host.startswith("megadl.")
+
+
+def _is_usersdrive_host(host):
+    return (
+        host == "usersdrive.com"
+        or host.endswith(".usersdrive.com")
+        or host == "userdrive.org"
+        or host.endswith(".userdrive.org")
+    )
+
+
+def is_usersdrive_page_url(url):
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return _is_usersdrive_host(host) and not parts.path.startswith("/d/")
+
+
+def is_usersdrive_direct_url(url):
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return _is_usersdrive_host(host) and parts.path.startswith("/d/")
+
+
+def _sanitize_http_url(url):
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.quote(parts.path, safe="/:@!$&'()*+,;=-._~%[]")
+    query = urllib.parse.quote(parts.query, safe="/?:@!$&'()*+,;=-._~%[]")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, ""))
+
+
+def normalize_url(raw_input):
+    """Accept a Google Drive share URL/ID, MegaUp/UsersDrive direct link, or direct HTTP(S) URL."""
     value = raw_input.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        value = value[1:-1].strip()
     if value.startswith(("http://127.0.0.1", "http://localhost")):
         return value
 
-    for pattern in DRIVE_ID_PATTERNS:
-        match = pattern.search(value)
-        if match:
-            file_id = match.group(1)
-            return DIRECT_TEMPLATE.format(file_id=file_id)
-
     if value.startswith(("http://", "https://")):
-        return value
+        host = (urllib.parse.urlsplit(value).hostname or "").lower()
+        if host in GDRIVE_HOSTS:
+            for pattern in DRIVE_URL_ID_PATTERNS:
+                match = pattern.search(value)
+                if match:
+                    return DIRECT_TEMPLATE.format(file_id=match.group(1))
+        return _sanitize_http_url(value)
+
+    match = RAW_DRIVE_ID_PATTERN.match(value)
+    if match:
+        return DIRECT_TEMPLATE.format(file_id=match.group(1))
 
     raise ValueError(
-        "Could not extract a Google Drive file ID from input.\n"
-        "Pass a Google Drive share link, direct download URL, or file ID."
+        "Unsupported input. Pass a Google Drive share link or file ID, "
+        "a MegaUp/UsersDrive direct download link (copied from your browser's Downloads list), "
+        "or a direct HTTP(S) video URL."
     )
 
 
@@ -100,13 +157,13 @@ def parse_args(argv=None):
 
     parser = argparse.ArgumentParser(
         prog="gdrive-play",
-        description="Play-while-caching Google Drive videos without rclone or OAuth.",
+        description="Play-while-caching Google Drive, MegaUp, UsersDrive, and direct HTTP(S) videos.",
     )
     parser.add_argument(
         "url",
         nargs="?",
         default=None,
-        help="Google Drive share link, file ID, local .chunks file, or omit to resume an unfinished download",
+        help="Google Drive link/ID, MegaUp/UsersDrive direct download link, direct HTTP(S) URL, local .chunks file, or omit to resume",
     )
     parser.add_argument(
         "output_dir",
@@ -196,7 +253,7 @@ def maybe_inhibit_sleep(no_inhibit=False, resume_target=None):
             [
                 inhibit_bin,
                 "--what=idle:sleep",
-                "--why=Streaming and caching Google Drive video",
+                "--why=Streaming and caching video",
                 *script_args,
             ],
             env,
@@ -294,7 +351,55 @@ def fetch_range(url, start, end, timeout=30):
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if resp.status != 206:
+            raise IOError(f"Expected HTTP 206 Partial Content, got HTTP {resp.status}")
+        ctype = resp.headers.get("Content-Type", "").lower()
+        if "text/html" in ctype:
+            raise IOError("Upstream returned an HTML error page instead of media data")
         return resp.read(), resp.headers
+
+
+MEGAUP_PAGE_HINT = (
+    "MegaUp share/download pages are protected by a Cloudflare check and cannot be fetched directly.\n"
+    "Open the link in your browser, start the download, then copy the direct download link from your\n"
+    "browser's Downloads list (e.g. https://megadl.../download/...?download_token=...) and pass it to gdrive-play."
+)
+
+USERSDRIVE_PAGE_HINT = (
+    "UsersDrive pages use a Cloudflare Turnstile check and cannot be fetched directly.\n"
+    "Open the link in your browser, complete the check, click 'Create Download Link', then copy\n"
+    "the direct download link from your browser's Downloads list (e.g. https://...userdrive.org.../d/...).\n"
+    "Note: UsersDrive links are IP-locked, so your browser and terminal must share the same IP/VPN\n"
+    "(use a system-wide VPN or shared HTTP_PROXY/HTTPS_PROXY instead of a browser-only VPN extension)."
+)
+
+
+def _read_error_snippet(url, timeout=15):
+    """Fetch the opening bytes of an HTTP error response when a Range probe got 206 HTML."""
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Range": "bytes=0-65535",
+            "User-Agent": "Mozilla/5.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(65536).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as err:
+        try:
+            return err.read(65536).decode("utf-8", errors="replace")
+        except Exception:
+            return ""
+    except Exception:
+        return ""
+
+
+def _is_cloudflare_challenge(headers, body_text):
+    if headers and headers.get("Cf-Mitigated", "").lower() == "challenge":
+        return True
+    low = (body_text or "").lower()
+    return "challenges.cloudflare.com" in low or "<title>just a moment...</title>" in low
 
 
 def diagnose_gdrive_html(body_text, status_code=None):
@@ -319,12 +424,83 @@ def diagnose_gdrive_html(body_text, status_code=None):
     return "Google Drive returned an HTML page instead of a media file (check link permissions or download quota)."
 
 
-def sanitize_filename(name):
+def diagnose_http_error(url, status_code=None, headers=None, body_text=""):
+    """Map HTTP errors or HTML responses to clear host-aware messages."""
+    if _is_cloudflare_challenge(headers, body_text):
+        if is_megaup_page_url(url):
+            return MEGAUP_PAGE_HINT
+        if is_usersdrive_page_url(url):
+            return USERSDRIVE_PAGE_HINT
+        return (
+            "Blocked by a Cloudflare anti-bot challenge (HTTP 403). Open the link in your browser, "
+            "start the download, and copy the direct download link from your browser's Downloads list."
+        )
+
+    if is_megaup_page_url(url):
+        return MEGAUP_PAGE_HINT
+
+    if is_usersdrive_page_url(url):
+        return USERSDRIVE_PAGE_HINT
+
+    if is_gdrive_url(url):
+        if status_code == 429:
+            return "Rate limited by Google Drive (HTTP 429). Please wait a moment and try again."
+        return diagnose_gdrive_html(body_text, status_code)
+
+    low_body = (body_text or "").strip().lower()
+    if "wrong ip" in low_body:
+        return (
+            "Download link rejected with 'Wrong IP': this host locks direct links to the IP address "
+            "that created them.\n"
+            "Make sure your browser and gdrive-play use the same IP (disable browser-only VPN "
+            "extensions like SetupVPN, or use a system-wide VPN / shared HTTP_PROXY/HTTPS_PROXY), "
+            "then generate a fresh direct download link."
+        )
+
+    if is_usersdrive_direct_url(url):
+        if status_code == 503:
+            return (
+                "UsersDrive server rejected the connection (HTTP 503 — connection limit or busy). "
+                'Try again with a single worker: gdrive-play -j 1 "<DIRECT_URL>"'
+            )
+        if "expired" in low_body or "not found" in low_body or status_code in (401, 403, 404, 410):
+            return (
+                "UsersDrive direct download link is invalid or has expired. Open the UsersDrive page "
+                "in your browser (using the same IP/VPN as your terminal) to generate a fresh direct "
+                "download link and try again."
+            )
+
+    if is_megaup_direct_url(url) and status_code in (401, 403, 404, 410, 500):
+        return (
+            f"MegaUp direct download link is invalid or has expired (HTTP {status_code}). "
+            "Open the MegaUp page in your browser to generate a fresh direct download link and try again."
+        )
+
+    if status_code == 404:
+        return "File not found (HTTP 404). Check that the download link is correct and has not expired."
+    if status_code == 429:
+        return "Rate limited by server (HTTP 429). Please wait a moment and try again."
+    if status_code == 410:
+        return "Download link has expired (HTTP 410). Generate a fresh download link and try again."
+    if status_code in (401, 403):
+        return (
+            f"Access denied (HTTP {status_code}). The download link may have expired or require "
+            "a fresh link from your browser."
+        )
+    if status_code in (200, 206, None):
+        return (
+            "Server returned an HTML page instead of a media file. Make sure you pass the direct "
+            "download link (from your browser's Downloads list), not a web page."
+        )
+    return None
+
+
+def sanitize_filename(name, default="video.mkv"):
     """Ensure the probed filename is valid on the current OS."""
     name = os.path.basename(name.replace("\\", "/"))
     if IS_WINDOWS:
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(" .")
-    return name or "gdrive_video.mkv"
+    return name or default
 
 
 def probe(url):
@@ -337,46 +513,60 @@ def probe(url):
     )
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
+            final_url = resp.geturl() or url
             hdrs = resp.headers
+            ctype = hdrs.get("Content-Type", "").lower()
+            if "text/html" in ctype:
+                snippet = (
+                    _read_error_snippet(final_url)
+                    if resp.status == 206
+                    else resp.read(65536).decode("utf-8", errors="replace")
+                )
+                msg = diagnose_http_error(final_url, resp.status, hdrs, snippet)
+                raise RuntimeError(msg or "Server returned an HTML page instead of a media file.")
             cr = hdrs.get("Content-Range", "")
             m = re.search(r"/(\d+)$", cr)
             if not m:
-                ctype = hdrs.get("Content-Type", "").lower()
-                if "text/html" in ctype:
-                    snippet = resp.read(65536).decode("utf-8", errors="replace")
-                    raise RuntimeError(diagnose_gdrive_html(snippet, resp.status))
+                if is_gdrive_url(final_url):
+                    raise RuntimeError(
+                        "URL does not support HTTP Range requests (check that the file is shared as 'Anyone with the link')."
+                    )
                 raise RuntimeError(
-                    "URL does not support HTTP Range requests (check that the file is shared as 'Anyone with the link')."
+                    "URL does not support HTTP Range requests, which are required for play-while-caching."
                 )
     except urllib.error.HTTPError as err:
-        if err.code == 404:
-            raise RuntimeError(
-                "File not found (HTTP 404). Check that the Google Drive link or file ID is correct."
-            ) from None
-        if err.code == 429:
-            raise RuntimeError(
-                "Rate limited by Google Drive (HTTP 429). Please wait a moment and try again."
-            ) from None
-        if err.code in (401, 403):
-            try:
-                snippet = err.read(65536).decode("utf-8", errors="replace")
-            except Exception:
-                snippet = ""
-            raise RuntimeError(diagnose_gdrive_html(snippet, err.code)) from None
-        raise RuntimeError(f"HTTP error {err.code}: {err.reason}") from None
+        try:
+            snippet = err.read(65536).decode("utf-8", errors="replace")
+        except Exception:
+            snippet = ""
+        err_url = err.geturl() or url
+        msg = diagnose_http_error(err_url, err.code, err.headers, snippet)
+        raise RuntimeError(msg or f"HTTP error {err.code}: {err.reason}") from None
     except urllib.error.URLError as err:
+        if isinstance(err.reason, TimeoutError) and is_usersdrive_page_url(url):
+            raise RuntimeError(f"Timed out while connecting to UsersDrive.\n{USERSDRIVE_PAGE_HINT}") from None
         raise RuntimeError(f"Network error while probing URL: {err.reason}") from None
     except TimeoutError:
+        if is_usersdrive_page_url(url):
+            raise RuntimeError(f"Timed out while connecting to UsersDrive.\n{USERSDRIVE_PAGE_HINT}") from None
         raise RuntimeError("Timed out while connecting to URL.") from None
 
     total = int(m.group(1))
+    default_name = "gdrive_video.mkv" if is_gdrive_url(final_url) else "video.mkv"
     cd = hdrs.get("Content-Disposition", "")
-    fn = re.search(r"filename\*=UTF-8''([^;]+)", cd)
+    fn = re.search(r"filename\*=UTF-8''([^;]+)", cd, re.IGNORECASE)
     if fn:
-        name = sanitize_filename(urllib.parse.unquote(fn.group(1)))
+        name = sanitize_filename(urllib.parse.unquote(fn.group(1)), default=default_name)
     else:
-        fn = re.search(r'filename="?([^";]+)"?', cd)
-        name = sanitize_filename(fn.group(1)) if fn else "gdrive_video.mkv"
+        fn = re.search(r'filename="([^"]+)"', cd) or re.search(r'filename=([^";\s][^;\s]*)', cd)
+        if fn:
+            name = sanitize_filename(fn.group(1), default=default_name)
+        else:
+            url_base = os.path.basename(urllib.parse.unquote(urllib.parse.urlsplit(final_url).path))
+            if url_base and "." in url_base:
+                name = sanitize_filename(url_base, default=default_name)
+            else:
+                name = default_name
     return name, total
 
 
@@ -442,7 +632,7 @@ def load_meta(meta_path):
 
 
 def resolve_input(raw_input, output_dir=None):
-    """Resolve CLI input (URL, file ID, or local .chunks/partial file) into (url, out_dir)."""
+    """Resolve CLI input (URL, file ID, or local .chunks/partial file) into (url, out_dir, meta_path)."""
     candidate = os.path.expanduser(raw_input.strip())
     meta_path = None
     if candidate.endswith(".chunks") and os.path.isfile(candidate):
@@ -457,24 +647,72 @@ def resolve_input(raw_input, output_dir=None):
             raise ValueError(f"Could not read resume metadata from {meta_path}: {err}") from None
         if not saved_url:
             raise ValueError(
-                f"{os.path.basename(meta_path)} does not contain a saved Google Drive link "
-                "(it was created by an older version). Run gdrive-play with the Google Drive link once to update it."
+                f"{os.path.basename(meta_path)} does not contain a saved download link "
+                "(it was created by an older version). Run gdrive-play with the download link once to update it."
             )
-        url = normalize_gdrive_url(saved_url)
+        url = normalize_url(saved_url)
         resolved_dir = (
             os.path.abspath(os.path.expanduser(output_dir))
             if output_dir
             else os.path.dirname(meta_path)
         )
-        return url, resolved_dir
+        return url, resolved_dir, meta_path
 
-    url = normalize_gdrive_url(raw_input)
+    url = normalize_url(raw_input)
     resolved_dir = (
         os.path.abspath(os.path.expanduser(output_dir))
         if output_dir
         else os.path.abspath(DEFAULT_DIR)
     )
-    return url, resolved_dir
+    return url, resolved_dir, None
+
+
+def prompt_fresh_url(resume_meta, probe_err):
+    """Prompt for a replacement direct download URL when a saved resume URL fails or expires."""
+    video_path = resume_meta[: -len(".chunks")]
+    video_name = os.path.basename(video_path)
+    expected_total = None
+    try:
+        size = os.path.getsize(video_path)
+        if size > 0:
+            expected_total = size
+    except OSError:
+        pass
+
+    print(f"Error: {probe_err}")
+    if not sys.stdin.isatty():
+        print(
+            f'Tip: generate a fresh direct download link for "{video_name}" in your browser '
+            'and run:\n  gdrive-play "<FRESH_DIRECT_URL>"'
+        )
+        return None
+
+    print(
+        f'Saved link failed for "{video_name}". Paste a fresh direct download link to resume '
+        "(or press Enter / 'q' to cancel):"
+    )
+    while True:
+        try:
+            fresh = input("Fresh download URL: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        if not fresh or fresh.lower() in ("q", "quit"):
+            return None
+        try:
+            new_url = normalize_url(fresh)
+            probed_name, new_total = probe(new_url)
+        except (ValueError, RuntimeError) as exc:
+            print(f"Error: {exc}")
+            continue
+        if expected_total is not None and new_total != expected_total:
+            print(
+                f"Error: size mismatch for {video_name} "
+                f"(expected {expected_total} bytes, got {new_total} bytes for {probed_name}). "
+                "Paste the link for the same file."
+            )
+            continue
+        return new_url, video_name, new_total
 
 
 def find_unfinished_downloads(search_dir):
@@ -898,12 +1136,12 @@ def main():
                     sys.exit(f"No unfinished downloads found in {search_dir}.")
                 sys.exit(
                     f"No unfinished downloads found in {search_dir}.\n"
-                    'Usage: gdrive-play "<GOOGLE_DRIVE_SHARE_LINK>"'
+                    'Usage: gdrive-play "<VIDEO_OR_GDRIVE_LINK>"'
                 )
             raw_input = picked_meta
 
     try:
-        url, out_dir = resolve_input(raw_input, args.output_dir)
+        url, out_dir, resume_meta = resolve_input(raw_input, args.output_dir)
     except ValueError as err:
         sys.exit(f"Error: {err}")
 
@@ -916,7 +1154,13 @@ def main():
     try:
         name, total = probe(url)
     except RuntimeError as err:
-        sys.exit(f"Error: {err}")
+        if resume_meta is not None:
+            recovered = prompt_fresh_url(resume_meta, err)
+            if recovered is None:
+                sys.exit(1)
+            url, name, total = recovered
+        else:
+            sys.exit(f"Error: {err}")
 
     out_path = os.path.join(out_dir, name)
     total_mib = total / (1024 * 1024)

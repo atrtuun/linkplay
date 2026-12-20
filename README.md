@@ -1,8 +1,8 @@
 # gdrive-play
 
-Watch Google Drive videos in VLC or mpv while they download — no waiting for the full file, no blurry browser player, and no account or API setup.
+Watch Google Drive, MegaUp, UsersDrive, and direct HTTP(S) videos in VLC or mpv while they download — no waiting for the full file, no blurry browser player, and no account or API setup.
 
-Paste a public Google Drive link, wait a few seconds for the initial buffer (~12 MiB), and your video player opens automatically while the rest of the file finishes downloading in the background.
+Paste a public Google Drive link, a MegaUp or UsersDrive direct download link, or any direct Range-capable video URL, wait a few seconds for the initial buffer (~12 MiB), and your video player opens automatically while the rest of the file finishes downloading in the background.
 
 ## Before You Start
 
@@ -10,9 +10,9 @@ Please note what this tool needs and what it cannot do:
 
 - **Linux, macOS, or Windows with Python 3 installed:** Only uses Python's built-in standard library (no `pip install` needed).
 - **A desktop video player:** Works best with `vlc` or `mpv` installed (auto-detected from `PATH` as well as standard macOS `/Applications` and Windows `Program Files` locations).
-- **Public links only:** The file must be shared as **Anyone with the link**. Private or login-required Google Drive files will not work.
+- **Public / direct links only:** Google Drive files must be shared as **Anyone with the link**. MegaUp and UsersDrive pages (`megaup.net/...`, `download.megaup.net/?url=...`, `usersdrive.com/...`) use Cloudflare checks and must be opened in your browser first to grab the direct download link from your browser's Downloads list.
 - **Saves the full video to disk:** Videos are downloaded and kept in `~/Downloads/gdrive-play` by default, so make sure you have enough free disk space for the whole file.
-- **Google Drive limits still apply:** If Google Drive blocks a file due to its daily download quota, `gdrive-play` cannot bypass it.
+- **Host limits still apply:** If Google Drive blocks a file due to its daily download quota, or a MegaUp/UsersDrive link expires (or is IP-locked to a different VPN/IP), `gdrive-play` cannot bypass it automatically.
 
 ## Install
 
@@ -58,10 +58,10 @@ Prefer not to run an installer? After cloning the repository (`git clone ...` an
 
 ```bash
 # Linux & macOS
-./bin/gdrive-play "<GOOGLE_DRIVE_MOVIE_SHARE_LINK>"
+./bin/gdrive-play "<VIDEO_OR_GDRIVE_LINK>"
 
 # Windows (PowerShell or Command Prompt)
-python .\bin\gdrive-play "<GOOGLE_DRIVE_MOVIE_SHARE_LINK>"
+python .\bin\gdrive-play "<VIDEO_OR_GDRIVE_LINK>"
 ```
 
 ### Uninstall
@@ -87,11 +87,38 @@ What happens next:
 3. You can skip/seek ahead in the player while the rest of the video downloads in the background.
 4. When the download finishes and you close the player, `gdrive-play` exits cleanly and leaves the finished video file on your computer.
 
+### Using with MegaUp
+
+MegaUp landing pages (`megaup.net/...` and `download.megaup.net/?url=...`) use a Cloudflare check that cannot be bypassed from a terminal. To watch a MegaUp video with `gdrive-play`:
+
+1. Open the MegaUp link in your browser, pass any Cloudflare check, and click to start the download.
+2. Open your browser's Downloads list (`Ctrl+J` on Linux/Windows, `Cmd+Shift+J` on macOS), pause or cancel the browser download, and **copy its download link** (for example `https://megadl.boats/download/...?download_token=...`).
+3. Run `gdrive-play` with that copied link inside quotes:
+
+```bash
+gdrive-play "https://megadl.boats/download/YOUR_VIDEO.mkv?download_token=..."
+```
+
+If you pause and resume later after the temporary `download_token` has expired, `gdrive-play` (or double-clicking the `.chunks` file) will prompt you to paste a fresh direct download link from your browser and pick up right where you left off. *(You can also run `gdrive-play "<FRESH_DIRECT_LINK>"` directly to resume the same file.)*
+
+### Using with UsersDrive
+
+UsersDrive pages (`usersdrive.com/...`) use a Cloudflare Turnstile check that cannot be bypassed from a terminal. To watch a UsersDrive video with `gdrive-play`:
+
+1. Open the `usersdrive.com/...` page in your browser, pass the Cloudflare check, and click **Create Download Link**.
+2. Open your browser's Downloads list (`Ctrl+J` on Linux/Windows, `Cmd+Shift+J` on macOS), pause or cancel the browser download, and **copy its download link** (for example `https://...userdrive.org.../d/...`).
+3. **Important (IP-locked links):** UsersDrive locks direct download links to the IP address that created them. Browser-only VPN extensions (such as SetupVPN) only route browser traffic and will cause a `Wrong IP` error in `gdrive-play`. Make sure your browser and terminal share the same IP — either turn off browser-only VPN extensions, use a system-wide VPN (like Cloudflare WARP, WireGuard, or OpenVPN), or share the same `HTTP_PROXY`/`HTTPS_PROXY`.
+4. Run `gdrive-play` with that copied link inside quotes *(if a mirror ever limits parallel connections, retry with `-j 1`)*:
+
+```bash
+gdrive-play "https://dns600.userdrive.org:8443/d/.../YOUR_VIDEO.mp4?ffp=..."
+```
+
 ### Pausing and Resuming
 
 Press `Ctrl+C` (or simply close the terminal window) at any time to pause downloading. While a video is still incomplete, you will see a small `<video>.chunks` file right next to it (for example `movie.mkv.chunks`).
 
-To pick up where you left off later — **no need to remember or re-copy the Google Drive link** — you can:
+To pick up where you left off later — **no need to remember or re-copy the link** — you can:
 
 - **Just run `gdrive-play` in your terminal** (all OSes: Linux, macOS, Windows): running `gdrive-play` (or `gdrive-play --resume`) automatically finds your unfinished downloads in `~/Downloads/gdrive-play`. If there is one unfinished video, it resumes right away; if there are several, it shows a numbered list so you can pick one with a single keypress. *(Saved in a custom folder? Run `gdrive-play --resume ~/Videos`.)*
 - **Double-click the `.chunks` file** in your file manager (Linux and Windows, when installed with `./install.sh` or `install.ps1`): opens a terminal, resumes downloading in the background, and launches your video player automatically.
@@ -149,6 +176,9 @@ Want to change the defaults permanently so you don't have to type flags every ti
 - **`gdrive-play: command not found` / not recognized** — If you just installed `gdrive-play`, close and open a new terminal window (on Linux/macOS you can also run `source ~/.bashrc` or `source ~/.zshrc`) so your terminal picks up the updated `PATH`.
 - **"Access denied: this Google Drive file is private"** — Make sure the file's sharing setting in Google Drive is set to **Anyone with the link**.
 - **"Google Drive download quota exceeded"** — Too many people have downloaded this file recently. Try again later, or copy the file to your own Google Drive and share the copy.
+- **"MegaUp share/download pages are protected by a Cloudflare check"** — Do not pass `megaup.net/...` or `download.megaup.net/?url=...` directly. Open it in your browser, start the download, and copy the direct link (`https://megadl.../download/...?download_token=...`) from your browser's Downloads list.
+- **"MegaUp direct download link is invalid or has expired"** — MegaUp `download_token` links expire over time. Open the MegaUp page in your browser again to start a new download, copy the fresh direct link, and paste it when prompted (or pass it directly to `gdrive-play`) to resume without losing cached progress.
+- **"Download link rejected with 'Wrong IP'" (UsersDrive)** — UsersDrive locks direct links (`/d/...`) to the IP address that created them. If you used a browser-only VPN extension (such as SetupVPN), `gdrive-play` connects from your normal IP and gets `Wrong IP`. Use a system-wide VPN (or shared `HTTP_PROXY`/`HTTPS_PROXY`) so your browser and terminal have the same IP, then generate a fresh link.
 - **Video player didn't open automatically** — Make sure `vlc` or `mpv` is installed (or pass `--player "<path-to-player>"` if installed in a custom folder), or copy the printed `http://127.0.0.1:...` URL and open it manually (in VLC: `Ctrl+N` on Linux/Windows, `Cmd+N` on macOS).
 - **Stalled chunks** — Interrupted downloads are retried automatically every 3 seconds. If your connection drops completely, stop with `Ctrl+C` and run `gdrive-play` (or double-click the `.chunks` file on Linux/Windows) to resume.
 
@@ -156,7 +186,7 @@ Want to change the defaults permanently so you don't have to type flags every ti
 
 If you are on **Ubuntu 26.04** (or another Linux distro using `libtag2` `2.2.x` / TagLib `2.2.1`) and VLC freezes or refuses to start playing an `.mkv` movie until the entire download finishes, you are hitting a bug in one of VLC's metadata plugins (`libtaglib_plugin.so`).
 
-**Why this happens:** When VLC opens an `.mkv` file, that buggy plugin scans through the entire movie from start to finish before playback begins — forcing `gdrive-play` to download the whole file from Google Drive instead of playing right away.
+**Why this happens:** When VLC opens an `.mkv` file, that buggy plugin scans through the entire movie from start to finish before playback begins — forcing `gdrive-play` to download the whole file instead of playing right away.
 
 **How to fix it (safe & reversible):** VLC already has its own built-in `.mkv` reader for video titles, duration, chapters, subtitles, audio tracks, and tags, so disabling `libtaglib_plugin.so` will not affect `.mkv` playback. Open a terminal and run these two commands (this stays disabled even after `apt upgrade`):
 

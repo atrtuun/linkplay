@@ -1,4 +1,4 @@
-# Install gdrive-play on Windows into %LOCALAPPDATA%\gdrive-play,
+# Install linkplay on Windows into %LOCALAPPDATA%\linkplay,
 # add it to the user PATH, and register .chunks double-click resume.
 
 $ErrorActionPreference = "Stop"
@@ -25,35 +25,35 @@ if (-not (Test-Python3)) {
 }
 
 $RepoDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$InstallDir = if ($env:GDRIVE_PLAY_INSTALL_DIR) {
-    $env:GDRIVE_PLAY_INSTALL_DIR
+$InstallDir = if ($env:LINKPLAY_INSTALL_DIR) {
+    $env:LINKPLAY_INSTALL_DIR
 } else {
-    Join-Path $env:LOCALAPPDATA "gdrive-play"
+    Join-Path $env:LOCALAPPDATA "linkplay"
 }
 
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
-$ScriptDest = Join-Path $InstallDir "gdrive-play.py"
-$CmdDest = Join-Path $InstallDir "gdrive-play.cmd"
+$ScriptDest = Join-Path $InstallDir "linkplay.py"
+$CmdDest = Join-Path $InstallDir "linkplay.cmd"
 
-Copy-Item -LiteralPath (Join-Path $RepoDir "bin\gdrive-play") -Destination $ScriptDest -Force
+Copy-Item -LiteralPath (Join-Path $RepoDir "bin\linkplay") -Destination $ScriptDest -Force
 
 $CmdContent = @(
     "@echo off"
     "where py >nul 2>&1"
     "if %errorlevel%==0 ("
-    '    py -3 "%~dp0gdrive-play.py" %*'
+    '    py -3 "%~dp0linkplay.py" %*'
     ") else ("
-    '    python "%~dp0gdrive-play.py" %*'
+    '    python "%~dp0linkplay.py" %*'
     ")"
     ""
 ) -join "`r`n"
 [System.IO.File]::WriteAllText($CmdDest, $CmdContent, [System.Text.UTF8Encoding]::new($false))
 
-Write-Host "Installed gdrive-play to $InstallDir"
+Write-Host "Installed linkplay to $InstallDir"
 
 # Register .chunks file handler for the current user (no admin rights needed).
-$ProgId = "gdrive-play.chunks"
+$ProgId = "linkplay.chunks"
 $ExtKey = "HKCU:\Software\Classes\.chunks"
 $ProgKey = "HKCU:\Software\Classes\$ProgId"
 $CmdKey = "$ProgKey\shell\open\command"
@@ -62,7 +62,7 @@ New-Item -Path $ExtKey -Force | Out-Null
 Set-ItemProperty -Path $ExtKey -Name "(Default)" -Value $ProgId
 
 New-Item -Path $CmdKey -Force | Out-Null
-Set-ItemProperty -Path $ProgKey -Name "(Default)" -Value "gdrive-play resumable download"
+Set-ItemProperty -Path $ProgKey -Name "(Default)" -Value "linkplay resumable download"
 Set-ItemProperty -Path $CmdKey -Name "(Default)" -Value "cmd.exe /c `"`"$CmdDest`" `"%1`"`""
 
 Write-Host "Registered .chunks double-click handler."
@@ -88,7 +88,7 @@ if (-not $AlreadyInPath) {
     [Environment]::SetEnvironmentVariable("Path", $NewUserPath, "User")
     Write-Host ""
     Write-Host "Added $InstallDir to your user PATH."
-    Write-Host "Close and open a new terminal window before running gdrive-play."
+    Write-Host "Close and open a new terminal window before running linkplay."
 } else {
     Write-Host ""
     Write-Host "$InstallDir is already in your user PATH."

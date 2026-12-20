@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install gdrive-play into ~/.local/bin (and register .chunks double-click resume on Linux).
+# Install linkplay into ~/.local/bin (and register .chunks double-click resume on Linux).
 
 set -euo pipefail
 
@@ -11,35 +11,35 @@ MIME_DIR="$DATA_DIR/mime"
 APP_DIR="$DATA_DIR/applications"
 
 mkdir -p "$BIN_DIR"
-install -m 0755 "$REPO_DIR/bin/gdrive-play" "$BIN_DIR/gdrive-play"
+install -m 0755 "$REPO_DIR/bin/linkplay" "$BIN_DIR/linkplay"
 
-printf 'Installed gdrive-play to %s/gdrive-play\n' "$BIN_DIR"
+printf 'Installed linkplay to %s/linkplay\n' "$BIN_DIR"
 
 if [ "$OS" = "Linux" ]; then
   # Register .chunks file handler so double-clicking a .chunks file resumes playback
   # (only binds .chunks — does not touch video files or your default video player).
   mkdir -p "$MIME_DIR/packages" "$APP_DIR"
 
-  cat > "$MIME_DIR/packages/gdrive-play.xml" <<'EOF'
+  cat > "$MIME_DIR/packages/linkplay.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-gdrive-play-chunks">
-    <comment>gdrive-play resumable download</comment>
+  <mime-type type="application/x-linkplay-chunks">
+    <comment>linkplay resumable download</comment>
     <glob pattern="*.chunks"/>
   </mime-type>
 </mime-info>
 EOF
 
-  cat > "$APP_DIR/gdrive-play.desktop" <<EOF
+  cat > "$APP_DIR/linkplay.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=gdrive-play
+Name=linkplay
 Comment=Resume and watch a partial video download
-Exec="$BIN_DIR/gdrive-play" %f
+Exec="$BIN_DIR/linkplay" %f
 Terminal=true
 NoDisplay=true
 Categories=AudioVideo;Video;
-MimeType=application/x-gdrive-play-chunks;
+MimeType=application/x-linkplay-chunks;
 EOF
 
   if command -v update-mime-database >/dev/null 2>&1; then
@@ -49,12 +49,12 @@ EOF
     update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
   fi
   if command -v xdg-mime >/dev/null 2>&1; then
-    xdg-mime default gdrive-play.desktop application/x-gdrive-play-chunks >/dev/null 2>&1 || true
+    xdg-mime default linkplay.desktop application/x-linkplay-chunks >/dev/null 2>&1 || true
   fi
 
   printf 'Registered .chunks double-click handler.\n'
 elif [ "$OS" = "Darwin" ]; then
-  printf 'Note: On macOS, resume unfinished downloads by running: gdrive-play /path/to/video.chunks\n'
+  printf 'Note: On macOS, resume unfinished downloads by running: linkplay /path/to/video.chunks\n'
 fi
 
 case ":$PATH:" in
@@ -82,10 +82,10 @@ case ":$PATH:" in
       if [ -f "$PROFILE" ] && grep -Fq "$PATH_LINE" "$PROFILE"; then
         printf '\n%s is already configured in %s.\n' "$BIN_DIR" "$PROFILE"
       else
-        printf '\n# Added by gdrive-play installer\n%s\n' "$PATH_LINE" >> "$PROFILE"
+        printf '\n# Added by linkplay installer\n%s\n' "$PATH_LINE" >> "$PROFILE"
         printf '\nAdded %s to PATH in %s.\n' "$BIN_DIR" "$PROFILE"
       fi
-      printf 'Open a new terminal, or run this now to start using gdrive-play:\n'
+      printf 'Open a new terminal, or run this now to start using linkplay:\n'
       printf '  source %s\n' "$PROFILE"
     else
       printf '\nNote: %s is not in your PATH. Add this to your shell profile:\n' "$BIN_DIR"

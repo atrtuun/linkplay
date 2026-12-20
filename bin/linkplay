@@ -30,7 +30,7 @@ TAIL_CHUNKS = 4      # 4 MiB tail-first for MKV Cues / MP4 moov
 HEAD_WAIT = 8        # Announce ready URL once tail + 8 MiB head are cached
 DEFAULT_WORKERS = 4
 SPEED_WINDOW_SEC = 15.0
-DEFAULT_DIR = os.path.expanduser(os.environ.get("GDRIVE_PLAY_DIR", "~/Downloads/gdrive-play"))
+DEFAULT_DIR = os.path.expanduser(os.environ.get("LINKPLAY_DIR", "~/Downloads/linkplay"))
 DIRECT_TEMPLATE = "https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
 DEFAULT_PLAYERS = ("vlc", "mpv")
 
@@ -147,16 +147,16 @@ def normalize_url(raw_input):
 
 
 def parse_args(argv=None):
-    env_workers = os.environ.get("GDRIVE_PLAY_WORKERS")
+    env_workers = os.environ.get("LINKPLAY_WORKERS")
     default_workers = DEFAULT_WORKERS
     if env_workers is not None:
         try:
             default_workers = int(env_workers)
         except ValueError:
-            sys.exit(f"Error: invalid GDRIVE_PLAY_WORKERS value: {env_workers!r}")
+            sys.exit(f"Error: invalid LINKPLAY_WORKERS value: {env_workers!r}")
 
     parser = argparse.ArgumentParser(
-        prog="gdrive-play",
+        prog="linkplay",
         description="Play-while-caching Google Drive, MegaUp, UsersDrive, and direct HTTP(S) videos.",
     )
     parser.add_argument(
@@ -210,9 +210,9 @@ def maybe_inhibit_sleep(no_inhibit=False, resume_target=None):
     """Prevent idle system sleep while caching (Linux: systemd-inhibit, macOS: caffeinate, Windows: kernel32)."""
     if no_inhibit:
         return
-    if os.environ.get("GDRIVE_PLAY_INHIBITED") == "1":
+    if os.environ.get("LINKPLAY_INHIBITED") == "1":
         return
-    if os.environ.get("GDRIVE_PLAY_NO_INHIBIT") == "1":
+    if os.environ.get("LINKPLAY_NO_INHIBIT") == "1":
         return
 
     if IS_WINDOWS:
@@ -229,9 +229,9 @@ def maybe_inhibit_sleep(no_inhibit=False, resume_target=None):
         return
 
     env = os.environ.copy()
-    env["GDRIVE_PLAY_INHIBITED"] = "1"
+    env["LINKPLAY_INHIBITED"] = "1"
     if resume_target is not None:
-        env["GDRIVE_PLAY_RESUME_TARGET"] = resume_target
+        env["LINKPLAY_RESUME_TARGET"] = resume_target
     script_args = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
 
     if IS_MACOS:
@@ -293,7 +293,7 @@ def resolve_player(player_arg, no_play):
     if no_play:
         return None
 
-    raw = player_arg if player_arg is not None else os.environ.get("GDRIVE_PLAY_PLAYER")
+    raw = player_arg if player_arg is not None else os.environ.get("LINKPLAY_PLAYER")
     if raw is not None:
         raw = raw.strip()
         if raw.lower() in ("none", "off", "0", "false"):
@@ -362,7 +362,7 @@ def fetch_range(url, start, end, timeout=30):
 MEGAUP_PAGE_HINT = (
     "MegaUp share/download pages are protected by a Cloudflare check and cannot be fetched directly.\n"
     "Open the link in your browser, start the download, then copy the direct download link from your\n"
-    "browser's Downloads list (e.g. https://megadl.../download/...?download_token=...) and pass it to gdrive-play."
+    "browser's Downloads list (e.g. https://megadl.../download/...?download_token=...) and pass it to linkplay."
 )
 
 USERSDRIVE_PAGE_HINT = (
@@ -452,7 +452,7 @@ def diagnose_http_error(url, status_code=None, headers=None, body_text=""):
         return (
             "Download link rejected with 'Wrong IP': this host locks direct links to the IP address "
             "that created them.\n"
-            "Make sure your browser and gdrive-play use the same IP (disable browser-only VPN "
+            "Make sure your browser and linkplay use the same IP (disable browser-only VPN "
             "extensions like SetupVPN, or use a system-wide VPN / shared HTTP_PROXY/HTTPS_PROXY), "
             "then generate a fresh direct download link."
         )
@@ -461,7 +461,7 @@ def diagnose_http_error(url, status_code=None, headers=None, body_text=""):
         if status_code == 503:
             return (
                 "UsersDrive server rejected the connection (HTTP 503 — connection limit or busy). "
-                'Try again with a single worker: gdrive-play -j 1 "<DIRECT_URL>"'
+                'Try again with a single worker: linkplay -j 1 "<DIRECT_URL>"'
             )
         if "expired" in low_body or "not found" in low_body or status_code in (401, 403, 404, 410):
             return (
@@ -648,7 +648,7 @@ def resolve_input(raw_input, output_dir=None):
         if not saved_url:
             raise ValueError(
                 f"{os.path.basename(meta_path)} does not contain a saved download link "
-                "(it was created by an older version). Run gdrive-play with the download link once to update it."
+                "(it was created by an older version). Run linkplay with the download link once to update it."
             )
         url = normalize_url(saved_url)
         resolved_dir = (
@@ -683,7 +683,7 @@ def prompt_fresh_url(resume_meta, probe_err):
     if not sys.stdin.isatty():
         print(
             f'Tip: generate a fresh direct download link for "{video_name}" in your browser '
-            'and run:\n  gdrive-play "<FRESH_DIRECT_URL>"'
+            'and run:\n  linkplay "<FRESH_DIRECT_URL>"'
         )
         return None
 
@@ -1112,7 +1112,7 @@ def main():
 
     args = parse_args()
 
-    resume_target = os.environ.pop("GDRIVE_PLAY_RESUME_TARGET", None)
+    resume_target = os.environ.pop("LINKPLAY_RESUME_TARGET", None)
     raw_input = resume_target or args.url
     picked_meta = None
 
@@ -1136,7 +1136,7 @@ def main():
                     sys.exit(f"No unfinished downloads found in {search_dir}.")
                 sys.exit(
                     f"No unfinished downloads found in {search_dir}.\n"
-                    'Usage: gdrive-play "<VIDEO_OR_GDRIVE_LINK>"'
+                    'Usage: linkplay "<VIDEO_OR_GDRIVE_LINK>"'
                 )
             raw_input = picked_meta
 
@@ -1267,9 +1267,9 @@ def main():
             cache.cleanup_meta(remove_meta=False)
         with PRINT_LOCK:
             if IS_MACOS:
-                print("\nStopped. Run 'gdrive-play' (or 'gdrive-play --resume') anytime to resume.")
+                print("\nStopped. Run 'linkplay' (or 'linkplay --resume') anytime to resume.")
             else:
-                print("\nStopped. Run 'gdrive-play' (or double-click the .chunks file) anytime to resume.")
+                print("\nStopped. Run 'linkplay' (or double-click the .chunks file) anytime to resume.")
     finally:
         cache.stop()
         server.shutdown()

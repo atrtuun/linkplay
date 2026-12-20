@@ -1,18 +1,18 @@
-# Remove gdrive-play, its .chunks handler, and its user PATH entry on Windows.
+# Remove linkplay, its .chunks handler, and its user PATH entry on Windows.
 
 $ErrorActionPreference = "Stop"
 
-$InstallDir = if ($env:GDRIVE_PLAY_INSTALL_DIR) {
-    $env:GDRIVE_PLAY_INSTALL_DIR
+$InstallDir = if ($env:LINKPLAY_INSTALL_DIR) {
+    $env:LINKPLAY_INSTALL_DIR
 } else {
-    Join-Path $env:LOCALAPPDATA "gdrive-play"
+    Join-Path $env:LOCALAPPDATA "linkplay"
 }
 
 if (Test-Path -LiteralPath $InstallDir) {
     Remove-Item -LiteralPath $InstallDir -Recurse -Force
 }
 
-$ProgId = "gdrive-play.chunks"
+$ProgId = "linkplay.chunks"
 $ExtKey = "HKCU:\Software\Classes\.chunks"
 $ProgKey = "HKCU:\Software\Classes\$ProgId"
 
@@ -39,4 +39,4 @@ if ($UserPath) {
     }
 }
 
-Write-Host "Removed gdrive-play and its .chunks handler."
+Write-Host "Removed linkplay and its .chunks handler."
